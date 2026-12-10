@@ -1,0 +1,30 @@
+:root {
+  font-family: 'DM Sans', sans-serif;
+  color: #eaf2f8;
+  background: #081521;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  --bg: #081521;
+  --sidebar: #0c1d2a;
+  --header: #0b1925;
+  --card: #102432;
+  --card-raised: #132a38;
+  --teal: #1bb5a8;
+  --cyan: #36d9c6;
+  --text: #eaf2f8;
+  --muted: #8197a5;
+  --border: rgba(149, 183, 199, 0.12);
+  --font-display: 'Manrope', 'DM Sans', sans-serif;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 360px; min-height: 100vh; background: var(--bg); }
+button, input, select, textarea { font: inherit; }
+button { color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid rgba(54, 217, 198, .75); outline-offset: 2px; }
+::selection { color: #fff; background: rgba(27, 181, 168, .35); }
