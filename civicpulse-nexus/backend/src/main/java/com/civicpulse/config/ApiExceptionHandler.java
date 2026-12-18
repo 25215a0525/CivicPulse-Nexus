@@ -11,6 +11,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import com.civicpulse.welfare.service.WelfareComplianceException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -26,6 +27,13 @@ public class ApiExceptionHandler {
     }
     @ExceptionHandler(IllegalStateException.class)
     ResponseEntity<Map<String, Object>> conflict(IllegalStateException ex) { return error(HttpStatus.CONFLICT, ex.getMessage()); }
+    @ExceptionHandler(WelfareComplianceException.class)
+    ResponseEntity<Map<String, Object>> compliance(WelfareComplianceException ex) {
+        return ResponseEntity.unprocessableEntity().body(Map.of(
+            "timestamp", Instant.now(), "status", HttpStatus.UNPROCESSABLE_ENTITY.value(),
+            "error", HttpStatus.UNPROCESSABLE_ENTITY.getReasonPhrase(), "message", ex.getMessage(),
+            "violations", ex.getViolations()));
+    }
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<Map<String, Object>> integrity(DataIntegrityViolationException ex) {
         return error(HttpStatus.CONFLICT, "The request conflicts with existing related or unique data.");

@@ -1,5 +1,6 @@
 package com.civicpulse.dto;
 
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
-public record DecisionRequest(@Size(max = 2000) String remarks) {}
+public record DecisionRequest(@NotBlank @Size(min = 8, max = 2000) String remarks) {}

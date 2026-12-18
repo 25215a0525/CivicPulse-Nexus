@@ -10,29 +10,67 @@ import java.io.ByteArrayOutputStream;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.security.KeyPair;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
+import java.security.KeyFactory;
+import java.security.interfaces.RSAPublicKey;
+import java.util.Base64;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 @Service
 public class CertificateServiceManager {
     private final CertificateRepository certificates;
     private final MunicipalApplicationRepository applications;
     private final ApplicationDocumentRepository documents;
+    private final CertificateSigningKeyProvider signingKeys;
+    private final CertificateDownloadAuditRepository downloadAudit;
 
     public CertificateServiceManager(CertificateRepository certificates, MunicipalApplicationRepository applications,
-                                     ApplicationDocumentRepository documents) {
+                                     ApplicationDocumentRepository documents, CertificateDownloadAuditRepository downloadAudit,
+                                     CertificateSigningKeyProvider signingKeys) {
         this.certificates = certificates; this.applications = applications; this.documents = documents;
+        this.downloadAudit = downloadAudit;
+        this.signingKeys = signingKeys;
     }
     @Transactional(readOnly = true)
     public List<CertificateResponse> list() { return certificates.findAll().stream().map(CertificateResponse::from).toList(); }
     @Transactional(readOnly = true)
+    public List<java.util.Map<String, Object>> downloadHistory(Long certificateId) {
+        certificates.findById(certificateId).orElseThrow(() -> new EntityNotFoundException("Certificate not found: " + certificateId));
+        return downloadAudit.findByCertificateIdOrderByDownloadedAtDesc(certificateId).stream()
+            .map(a -> java.util.Map.<String, Object>of("id", a.getId(), "actor", a.getActor(), "downloadedAt", a.getDownloadedAt()))
+            .toList();
+    }
+    @Transactional(readOnly = true)
     public CertificateResponse verify(String number) {
-        return CertificateResponse.from(certificates.findByCertificateNumber(number).orElseThrow(() -> new EntityNotFoundException("Certificate not found: " + number)));
+        Certificate certificate = certificates.findByCertificateNumber(number)
+            .orElseThrow(() -> new EntityNotFoundException("Certificate not found: " + number));
+        if (certificate.getExpiryDate() != null && certificate.getExpiryDate().isBefore(LocalDate.now()))
+            throw new IllegalStateException("This certificate has expired.");
+        if (!verifySignature(certificate))
+            throw new IllegalStateException("The certificate digital signature could not be verified.");
+        return CertificateResponse.from(certificate);
     }
     @Transactional
     public CertificateResponse generate(String applicationId) {
         var existing = certificates.findByApplicationId(applicationId);
-        if (existing.isPresent()) return CertificateResponse.from(existing.get());
+        if (existing.isPresent()) {
+            Certificate certificate = existing.get();
+            if (certificate.getPublicKey() == null || certificate.getDigitalSignature() == null) {
+                if (certificate.getExpiryDate() == null) certificate.setExpiryDate(LocalDate.now().plusYears(5));
+                certificate.setPublicKey(Base64.getEncoder().encodeToString(signingKeys.currentKeyPair().getPublic().getEncoded()));
+                certificate.setSigningKeyId(signingKeys.keyId());
+                certificate.setSignatureAlgorithm("SHA256withRSA");
+                if (certificate.getVerificationCode() == null)
+                    certificate.setVerificationCode("CPN-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
+                certificate.setDigitalSignature(signPayload(certificate));
+                certificates.save(certificate);
+            }
+            return CertificateResponse.from(certificate);
+        }
         MunicipalApplication app = applications.findById(applicationId).orElseThrow(() -> new EntityNotFoundException("Application not found: " + applicationId));
         if (!"Approved".equals(app.getStatus())) throw new IllegalStateException("Only approved applications can generate certificates.");
         var required = documents.findByApplicationIdOrderByIdAsc(applicationId);
@@ -52,8 +90,12 @@ public class CertificateServiceManager {
         certificate.setApplication(app); certificate.setCertificateNumber(number);
         certificate.setCertificateType(app.getService().getName()); certificate.setIssueDate(LocalDate.now());
         certificate.setIssuingAuthority("Municipal Corporation Administration");
-        certificate.setDigitalSignature("Digitally signed by Municipal Admin");
+        certificate.setExpiryDate(LocalDate.now().plusYears(5));
+        certificate.setPublicKey(Base64.getEncoder().encodeToString(signingKeys.currentKeyPair().getPublic().getEncoded()));
+        certificate.setSigningKeyId(signingKeys.keyId());
+        certificate.setSignatureAlgorithm("SHA256withRSA");
         certificate.setVerificationCode("CPN-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
+        certificate.setDigitalSignature(signPayload(certificate));
         app.setStatus("Completed"); app.setWorkflowStage("Certificate/Permit Generation");
         certificates.save(certificate);
         applications.save(app);
@@ -62,6 +104,9 @@ public class CertificateServiceManager {
     @Transactional(readOnly = true)
     public byte[] download(Long id) {
         Certificate certificate = certificates.findById(id).orElseThrow(() -> new EntityNotFoundException("Certificate not found: " + id));
+        if (certificate.getExpiryDate() != null && certificate.getExpiryDate().isBefore(LocalDate.now()))
+            throw new IllegalStateException("Expired certificates cannot be downloaded.");
+        downloadAudit.save(new CertificateDownloadAudit(certificate, actor()));
         MunicipalApplication app = certificate.getApplication();
         try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             Document document = new Document(PageSize.A4, 50, 50, 50, 50);
@@ -88,5 +133,46 @@ public class CertificateServiceManager {
         } catch (Exception ex) {
             throw new IllegalStateException("Could not generate certificate PDF.", ex);
         }
+    }
+
+    private String signPayload(Certificate certificate) {
+        try {
+            Signature signature = Signature.getInstance("SHA256withRSA");
+            signature.initSign(signingKeys.currentKeyPair().getPrivate());
+            signature.update(certificatePayload(certificate).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(signature.sign());
+        } catch (Exception ex) {
+            throw new IllegalStateException("Could not digitally sign the certificate.", ex);
+        }
+    }
+
+    private boolean verifySignature(Certificate certificate) {
+        if (certificate.getDigitalSignature() == null || certificate.getPublicKey() == null) return false;
+        try {
+            byte[] publicBytes = Base64.getDecoder().decode(certificate.getPublicKey());
+            RSAPublicKey publicKey = (RSAPublicKey) KeyFactory.getInstance("RSA")
+                .generatePublic(new X509EncodedKeySpec(publicBytes));
+            Signature signature = Signature.getInstance("SHA256withRSA");
+            signature.initVerify(publicKey);
+            signature.update(certificatePayload(certificate).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return signature.verify(Base64.getDecoder().decode(certificate.getDigitalSignature()));
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private String certificatePayload(Certificate certificate) {
+        return String.join("|",
+            certificate.getCertificateNumber(),
+            String.valueOf(certificate.getIssueDate()),
+            String.valueOf(certificate.getExpiryDate()),
+            certificate.getCertificateType(),
+            certificate.getVerificationCode());
+    }
+
+    private String actor() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) return "PUBLIC";
+        return authentication.getName();
     }
 }

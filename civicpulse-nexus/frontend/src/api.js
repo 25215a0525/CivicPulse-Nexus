@@ -1,16 +1,33 @@
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080/api'
+import { getFreshAccessToken } from './auth.js'
+
+export async function authHeaders() {
+  const accessToken = await getFreshAccessToken()
+  return accessToken ? { Authorization: `Bearer ${accessToken}` } : {}
+}
 
 export async function api(path, options = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
+      ...await authHeaders(),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
   })
   if (!response.ok) {
-    const message = await response.text()
+    if (response.status === 401) throw new Error('Authentication failed or your session expired. Sign in again.')
+    if (response.status === 403) throw new Error('Your account does not have permission for this action.')
+    const payload = await response.text()
+    let message = payload
+    try {
+      const parsed = JSON.parse(payload)
+      message = [parsed.message, Array.isArray(parsed.violations) ? parsed.violations.join(' ') : '']
+        .filter(Boolean).join(' — ')
+    } catch {
+      message = payload
+    }
     throw new Error(message || `Request failed (${response.status})`)
   }
   if (response.status === 204) return null

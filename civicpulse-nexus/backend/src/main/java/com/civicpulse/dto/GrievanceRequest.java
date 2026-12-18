@@ -11,7 +11,7 @@ public record GrievanceRequest(
     @NotBlank @Pattern(regexp = "Low|Medium|High|Critical") String severity,
     @NotBlank @Pattern(regexp = "Submitted|In Progress|Escalated|Resolved|Closed") String status,
     @Size(max = 100) String assignedDepartment,
-    @NotNull LocalDate slaDeadline,
+    LocalDate slaDeadline,
     @NotNull @Min(1) @Max(3) Integer escalationLevel,
     @Size(max = 2000) String resolutionDetails,
     @Size(max = 40) String eta

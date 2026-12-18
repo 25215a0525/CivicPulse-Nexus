@@ -25,6 +25,13 @@ public class Certificate {
     private String verificationCode;
     @Column(nullable = false)
     private LocalDateTime createdAt;
+    private LocalDate expiryDate;
+    @Column(length = 4096)
+    private String signatureAlgorithm;
+    @Column(length = 2048)
+    private String publicKey;
+    @Column(length = 100)
+    private String signingKeyId;
 
     public Certificate() {}
     @PrePersist void prePersist() { if (createdAt == null) createdAt = LocalDateTime.now(); }
@@ -37,4 +44,8 @@ public class Certificate {
     public String getDigitalSignature() { return digitalSignature; } public void setDigitalSignature(String digitalSignature) { this.digitalSignature = digitalSignature; }
     public String getVerificationCode() { return verificationCode; } public void setVerificationCode(String verificationCode) { this.verificationCode = verificationCode; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public LocalDate getExpiryDate() { return expiryDate; } public void setExpiryDate(LocalDate expiryDate) { this.expiryDate = expiryDate; }
+    public String getSignatureAlgorithm() { return signatureAlgorithm; } public void setSignatureAlgorithm(String signatureAlgorithm) { this.signatureAlgorithm = signatureAlgorithm; }
+    public String getPublicKey() { return publicKey; } public void setPublicKey(String publicKey) { this.publicKey = publicKey; }
+    public String getSigningKeyId() { return signingKeyId; } public void setSigningKeyId(String signingKeyId) { this.signingKeyId = signingKeyId; }
 }

@@ -1,9 +1,10 @@
 import { ArrowUpRight, Clock3, MapPin, MoreHorizontal } from 'lucide-react'
 export default function GrievanceCard({ grievance, onView, onAssign, onClose }) {
   const g = grievance
+  if (!g) return <article className="priority-card"><div className="empty-history">No grievance records available.</div></article>
   return (
     <article className="priority-card">
-      <div className="priority-heading"><div><div className="eyebrow"><span className="priority-dot" /> PRIORITY GRIEVANCE <span className="demo-tag">DEMO</span></div><h3>{g.category} <span>·</span> {g.id}</h3></div><button className="icon-button" aria-label="More grievance actions" onClick={onView}><MoreHorizontal size={19} /></button></div>
+      <div className="priority-heading"><div><div className="eyebrow"><span className="priority-dot" /> PRIORITY GRIEVANCE</div><h3>{g.category} <span>·</span> {g.id}</h3></div><button className="icon-button" aria-label="More grievance actions" onClick={onView}><MoreHorizontal size={19} /></button></div>
       <div className="priority-person"><div className="person-avatar">RK</div><div><strong>{g.citizenName}</strong><span>{g.citizenId} <i /> Ward {g.ward || 12}</span></div><span className={`badge ${g.status === 'Resolved' ? 'badge-green' : 'badge-blue'}`}>{g.status}</span></div>
       <p className="priority-description">“{g.description}”</p>
       <div className="priority-meta"><span><MapPin size={14} />{g.location}</span><span><Clock3 size={14} />Due {new Date(g.slaDeadline).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span></div>

@@ -5,7 +5,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "citizens")
+@Table(name = "citizens", uniqueConstraints = {
+    @UniqueConstraint(name = "uk_citizen_email", columnNames = "email"),
+    @UniqueConstraint(name = "uk_citizen_phone", columnNames = "phone_number")
+})
 public class Citizen {
     @Id
     @Column(name = "citizen_id", length = 32)

@@ -24,6 +24,12 @@ public class ApplicationDocument {
     private String rejectionReason;
     private LocalDateTime uploadedAt;
     private LocalDateTime verifiedAt;
+    @Column(name = "stored_content", columnDefinition = "bytea")
+    private byte[] storedContent;
+    @Column(length = 64)
+    private String sha256Hash;
+    @Column(length = 500)
+    private String originalSha256Hash;
 
     public ApplicationDocument() {}
     public Long getId() { return id; }
@@ -36,4 +42,10 @@ public class ApplicationDocument {
     public String getRejectionReason() { return rejectionReason; } public void setRejectionReason(String rejectionReason) { this.rejectionReason = rejectionReason; }
     public LocalDateTime getUploadedAt() { return uploadedAt; } public void setUploadedAt(LocalDateTime uploadedAt) { this.uploadedAt = uploadedAt; }
     public LocalDateTime getVerifiedAt() { return verifiedAt; } public void setVerifiedAt(LocalDateTime verifiedAt) { this.verifiedAt = verifiedAt; }
+    public byte[] getStoredContent() { return storedContent; }
+    public void setStoredContent(byte[] storedContent) { this.storedContent = storedContent; }
+    public String getSha256Hash() { return sha256Hash; }
+    public void setSha256Hash(String sha256Hash) { this.sha256Hash = sha256Hash; }
+    public String getOriginalSha256Hash() { return originalSha256Hash; }
+    public void setOriginalSha256Hash(String originalSha256Hash) { this.originalSha256Hash = originalSha256Hash; }
 }

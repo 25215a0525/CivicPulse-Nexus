@@ -1,6 +1,6 @@
 import {
   Activity, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, LayoutDashboard,
-  UsersRound, Waves, Workflow, X, Building2, BadgeCheck, ScrollText, ClipboardCheck, FolderCheck,
+  UsersRound, Waves, Workflow, X, Building2, BadgeCheck, ScrollText, ClipboardCheck, FolderCheck, HandCoins,
 } from 'lucide-react'
 
 const links = [
@@ -11,6 +11,7 @@ const links = [
   ['Complaint Tracking', Activity],
   ['Escalation Workflow', Workflow],
   ['SLA Monitoring', CircleHelp],
+  ['Welfare & Budget', HandCoins],
   ['Permits', Building2],
   ['Certificate Management', BadgeCheck],
   ['License Tracking', ScrollText],

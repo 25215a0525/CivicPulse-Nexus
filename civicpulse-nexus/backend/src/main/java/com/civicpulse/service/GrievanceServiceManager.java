@@ -7,6 +7,11 @@ import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +31,8 @@ public class GrievanceServiceManager {
     @Transactional
     public GrievanceResponse create(GrievanceRequest request) {
         LocalDateTime now = LocalDateTime.now();
+        validateTransition(null, request.status());
+        validateResolution(request.status(), request.resolutionDetails());
         Grievance grievance = new Grievance();
         grievance.setId(IdGenerator.create("GRV"));
         grievance.setCitizen(citizen(request.citizenId()));
@@ -35,11 +42,18 @@ public class GrievanceServiceManager {
         if ("Resolved".equals(grievance.getStatus())) grievance.setResolvedAt(now);
         if ("Closed".equals(grievance.getStatus())) grievance.setClosedAt(now);
         grievance = grievances.save(grievance);
-        addHistory(grievance, "Grievance submitted", "Citizen grievance registered.", grievance.getStatus(), now);
+        addHistory(grievance, "Grievance submitted", "Citizen grievance registered.",
+            grievance.getStatus(), null, grievance.getStatus(), "CITIZEN_PORTAL", now);
         return GrievanceResponse.from(grievance);
     }
     @Transactional(readOnly = true)
     public List<GrievanceResponse> list() { return grievances.findAll().stream().map(GrievanceResponse::from).toList(); }
+    @Transactional(readOnly = true)
+    public Page<GrievanceResponse> search(String query, String category, String severity, String status, Pageable pageable) {
+        String normalizedQuery = query == null || query.isBlank() ? null : query.trim();
+        return grievances.search(normalizedQuery, blankToNull(category), blankToNull(severity), blankToNull(status), pageable)
+            .map(GrievanceResponse::from);
+    }
     @Transactional(readOnly = true)
     public GrievanceResponse get(String id) { return GrievanceResponse.from(find(id)); }
     @Transactional
@@ -47,18 +61,22 @@ public class GrievanceServiceManager {
         Grievance grievance = find(id);
         String oldStatus = grievance.getStatus();
         String oldDepartment = grievance.getDepartment() == null ? "" : grievance.getDepartment().getName();
+        validateTransition(oldStatus, request.status());
+        validateResolution(request.status(), request.resolutionDetails());
         grievance.setCitizen(citizen(request.citizenId()));
         apply(grievance, request, false);
         LocalDateTime now = LocalDateTime.now();
         grievance.setUpdatedAt(now);
         if (!oldDepartment.equals(request.assignedDepartment() == null ? "" : request.assignedDepartment())) {
             grievance.setAssignedAt(now);
-            addHistory(grievance, "Department assigned", "Assigned to " + (request.assignedDepartment() == null ? "unassigned" : request.assignedDepartment()), grievance.getStatus(), now);
+            addHistory(grievance, "Department assigned", "Assigned to " + (request.assignedDepartment() == null ? "unassigned" : request.assignedDepartment()),
+                grievance.getStatus(), oldStatus, grievance.getStatus(), "OFFICER", now);
         }
         if (!oldStatus.equals(grievance.getStatus())) {
             if ("Resolved".equals(grievance.getStatus())) grievance.setResolvedAt(now);
             if ("Closed".equals(grievance.getStatus())) grievance.setClosedAt(now);
-            addHistory(grievance, "Status updated", "Status changed from " + oldStatus + " to " + grievance.getStatus() + ".", grievance.getStatus(), now);
+            addHistory(grievance, "Status updated", "Status changed from " + oldStatus + " to " + grievance.getStatus() + ".",
+                grievance.getStatus(), oldStatus, grievance.getStatus(), "OFFICER", now);
         }
         return GrievanceResponse.from(grievances.save(grievance));
     }
@@ -77,6 +95,7 @@ public class GrievanceServiceManager {
     @Transactional
     public GrievanceResponse escalate(String id, EscalateRequest request) {
         Grievance grievance = find(id);
+        String previousStatus = grievance.getStatus();
         if (List.of("Resolved", "Closed").contains(grievance.getStatus())) throw new IllegalStateException("Resolved or closed grievances cannot be escalated.");
         if (grievance.getEscalationLevel() >= 3) throw new IllegalStateException("This grievance is already at the highest escalation level.");
         int nextLevel = grievance.getEscalationLevel() + 1;
@@ -89,7 +108,8 @@ public class GrievanceServiceManager {
         grievance.setEscalationLevel(nextLevel); grievance.setStatus("Escalated"); grievance.setUpdatedAt(now);
         grievances.save(grievance);
         escalations.save(new Escalation(grievance, nextLevel, request.reason(), officer, now));
-        addHistory(grievance, "Escalated to Level " + nextLevel, request.reason(), "Escalated", now);
+        addHistory(grievance, "Escalated to Level " + nextLevel, request.reason(), "Escalated",
+            previousStatus, "Escalated", "OFFICER", now);
         return GrievanceResponse.from(grievance);
     }
     @Transactional(readOnly = true)
@@ -132,15 +152,86 @@ public class GrievanceServiceManager {
     }
     private void apply(Grievance g, GrievanceRequest r, boolean create) {
         g.setCategory(r.category()); g.setDescription(r.description()); g.setLocation(r.location());
-        g.setSeverity(r.severity()); g.setStatus(r.status()); g.setSlaDeadline(r.slaDeadline());
+        g.setSeverity(r.severity()); g.setStatus(r.status()); g.setSlaDeadline(calculateSlaDeadline(r.category(), r.severity(), r.slaDeadline()));
         g.setEscalationLevel(r.escalationLevel()); g.setResolutionDetails(r.resolutionDetails()); g.setEta(r.eta());
-        String departmentName = r.assignedDepartment() == null || r.assignedDepartment().isBlank() ? null : r.assignedDepartment().trim();
+        String departmentName = r.assignedDepartment() == null || r.assignedDepartment().isBlank()
+            ? routeDepartment(r.category())
+            : r.assignedDepartment().trim();
         g.setDepartment(departmentName == null ? null : departments.findByName(departmentName)
             .orElseThrow(() -> new IllegalArgumentException("Unknown department: " + departmentName)));
     }
     private Citizen citizen(String id) { return citizens.findById(id).orElseThrow(() -> new EntityNotFoundException("Citizen not found: " + id)); }
     private Grievance find(String id) { return grievances.findById(id).orElseThrow(() -> new EntityNotFoundException("Grievance not found: " + id)); }
-    private void addHistory(Grievance g, String title, String detail, String status, LocalDateTime time) {
-        history.save(new GrievanceHistory(g, title, detail, status, time));
+    private void addHistory(Grievance g, String title, String detail, String status,
+                            String previousStatus, String newStatus, String actor, LocalDateTime time) {
+        history.save(new GrievanceHistory(g, title, detail, status, previousStatus, newStatus, actor, time));
+    }
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+    private LocalDate calculateSlaDeadline(String category, String severity, LocalDate requestedDeadline) {
+        int days = switch (severity) {
+            case "Critical" -> 1;
+            case "High" -> 3;
+            case "Medium" -> 7;
+            default -> 14;
+        };
+        if (Map.of("Water Supply", 1, "Public Safety", 1).containsKey(category) && "Critical".equals(severity)) days = 1;
+        return LocalDate.now().plusDays(days);
+    }
+    private String routeDepartment(String category) {
+        return switch (category) {
+            case "Water Supply" -> "Water Dept";
+            case "Electricity" -> "Electricity Dept";
+            case "Roads" -> "Roads & Infrastructure";
+            case "Sanitation" -> "Sanitation Dept";
+            case "Drainage" -> "Drainage Dept";
+            case "Public Safety" -> "Public Safety Dept";
+            default -> null;
+        };
+    }
+    private void validateTransition(String previousStatus, String newStatus) {
+        if (previousStatus == null) {
+            if (!Set.of("Submitted", "In Progress", "Escalated", "Resolved", "Closed").contains(newStatus))
+                throw new IllegalArgumentException("Invalid grievance status: " + newStatus);
+            return;
+        }
+        Map<String, Set<String>> allowed = Map.of(
+            "Submitted", Set.of("In Progress", "Escalated", "Closed"),
+            "In Progress", Set.of("Escalated", "Resolved", "Closed"),
+            "Escalated", Set.of("In Progress", "Resolved", "Closed"),
+            "Resolved", Set.of("Closed"),
+            "Closed", Set.of()
+        );
+        if (!allowed.getOrDefault(previousStatus, Set.of()).contains(newStatus))
+            throw new IllegalStateException("Invalid grievance status transition: " + previousStatus + " -> " + newStatus);
+    }
+    private void validateResolution(String status, String resolutionDetails) {
+        if (Set.of("Resolved", "Closed").contains(status)
+            && (resolutionDetails == null || resolutionDetails.isBlank()))
+            throw new IllegalArgumentException("Resolution details are required when resolving or closing a grievance.");
+    }
+
+    @Scheduled(cron = "0 0 * * * *")
+    @Transactional
+    public void escalateOverdueGrievances() {
+        LocalDate today = LocalDate.now();
+        for (Grievance grievance : grievances.findByStatusNotIn(List.of("Resolved", "Closed"))) {
+            if (grievance.getSlaDeadline() != null && grievance.getSlaDeadline().isBefore(today)
+                && grievance.getEscalationLevel() < 3) {
+                String previousStatus = grievance.getStatus();
+                int nextLevel = grievance.getEscalationLevel() + 1;
+                LocalDateTime now = LocalDateTime.now();
+                grievance.setEscalationLevel(nextLevel);
+                grievance.setStatus("Escalated");
+                grievance.setUpdatedAt(now);
+                grievances.save(grievance);
+                String officer = nextLevel == 3 ? "Municipal Commissioner" : "Department Head";
+                escalations.save(new Escalation(grievance, nextLevel, "Automatically escalated because SLA is overdue.", officer, now));
+                addHistory(grievance, "Automatically escalated to Level " + nextLevel,
+                    "Escalated because the SLA deadline passed.", "Escalated",
+                    previousStatus, "Escalated", "SYSTEM_SCHEDULER", now);
+            }
+        }
     }
 }

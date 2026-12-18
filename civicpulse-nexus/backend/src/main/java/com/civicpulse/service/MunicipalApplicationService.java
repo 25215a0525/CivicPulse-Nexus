@@ -9,6 +9,9 @@ import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,7 +49,7 @@ public class MunicipalApplicationService {
             app.setDepartment(departments.findByName(request.department()).orElseThrow(() -> new IllegalArgumentException("Unknown department: " + request.department())));
         }
         app = applications.save(app);
-        workflow.save(new WorkflowHistory(app, "Submitted", "Application submitted", "Initial application received.", "Citizen Portal"));
+        workflow.save(new WorkflowHistory(app, "Submitted", "Application submitted", "Initial application received.", actor()));
         return ApplicationResponse.from(app);
     }
 
@@ -74,6 +77,7 @@ public class MunicipalApplicationService {
     @Transactional
     public ApplicationResponse approve(String id, DecisionRequest request) {
         MunicipalApplication app = find(id);
+        validateApplicationTransition(app.getStatus(), "Approved");
         if (!"Rejected".equals(app.getStatus())) {
             List<ApplicationDocument> required = documents.findByApplicationIdOrderByIdAsc(id);
             boolean missingOrRejected = required.isEmpty() || required.stream()
@@ -83,17 +87,18 @@ public class MunicipalApplicationService {
         app.setStatus("Approved"); app.setWorkflowStage("Administrator Approval");
         app.setRemarks(request.remarks());
         approvals.save(approval(app, "Approved", request.remarks()));
-        workflow.save(new WorkflowHistory(app, "Approved", "Approved", request.remarks(), "Municipal Admin"));
+        workflow.save(new WorkflowHistory(app, "Approved", "Approved", request.remarks(), actor()));
         return ApplicationResponse.from(applications.save(app));
     }
     @Transactional
     public ApplicationResponse reject(String id, DecisionRequest request) {
         MunicipalApplication app = find(id);
+        validateApplicationTransition(app.getStatus(), "Rejected");
         if ("Approved".equals(app.getStatus()) || "Completed".equals(app.getStatus()))
             throw new IllegalStateException("Approved or completed applications cannot be rejected.");
         app.setStatus("Rejected"); app.setWorkflowStage("Rejected"); app.setRemarks(request.remarks());
         approvals.save(approval(app, "Rejected", request.remarks()));
-        workflow.save(new WorkflowHistory(app, "Rejected", "Rejected", request.remarks(), "Municipal Admin"));
+        workflow.save(new WorkflowHistory(app, "Rejected", "Rejected", request.remarks(), actor()));
         return ApplicationResponse.from(applications.save(app));
     }
     private Approval approval(MunicipalApplication app, String decision, String remarks) {
@@ -102,6 +107,28 @@ public class MunicipalApplicationService {
         return approval;
     }
     private MunicipalApplication find(String id) { return applications.findById(id).orElseThrow(() -> new EntityNotFoundException("Application not found: " + id)); }
+    private void validateApplicationTransition(String previous, String next) {
+        if ("Approved".equals(previous) || "Completed".equals(previous) || "Rejected".equals(previous))
+            throw new IllegalStateException("Application status transition is not allowed: " + previous + " -> " + next);
+        Map<String, Set<String>> allowed = Map.of(
+            "Submitted", Set.of("Under Review", "Document Verification", "Rejected"),
+            "Under Review", Set.of("Document Verification", "Department Review", "Rejected"),
+            "Under Verification", Set.of("Under Review", "Pending Approval", "Rejected"),
+            "Document Verification", Set.of("Department Review", "Pending Approval", "Rejected"),
+            "Department Review", Set.of("Pending Approval", "Rejected"),
+            "Pending Approval", Set.of("Approved", "Rejected")
+        );
+        if (allowed.containsKey(previous) && "Approved".equals(next) && !"Pending Approval".equals(previous)
+            && !"Under Verification".equals(previous) && !"Department Review".equals(previous))
+            throw new IllegalStateException("Application must complete document and department review before approval.");
+        if (allowed.containsKey(previous) && !allowed.get(previous).contains(next))
+            throw new IllegalStateException("Invalid application status transition: " + previous + " -> " + next);
+    }
+    private String actor() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) return "SYSTEM";
+        return authentication.getName();
+    }
 
     @Transactional(readOnly = true)
     public List<com.civicpulse.dto.WorkflowResponse> workflow(String id) {

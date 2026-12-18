@@ -17,8 +17,12 @@ public class CitizenServiceManager {
 
     @Transactional
     public CitizenResponse create(CitizenRequest request) {
+        String email = normalizeEmail(request.email());
+        String phone = normalizePhone(request.phoneNumber());
+        if (repository.existsByEmailIgnoreCase(email)) throw new IllegalArgumentException("A citizen with this email already exists.");
+        if (repository.existsByPhoneNumber(phone)) throw new IllegalArgumentException("A citizen with this phone number already exists.");
         Citizen citizen = new Citizen(IdGenerator.create("CTZ"), request.fullName(), request.dateOfBirth(),
-            request.gender(), request.phoneNumber(), request.email(), request.address(), request.wardNumber(), false);
+            request.gender(), phone, email, request.address(), request.wardNumber(), false);
         return CitizenResponse.from(repository.save(citizen));
     }
     @Transactional(readOnly = true)
@@ -28,8 +32,12 @@ public class CitizenServiceManager {
     @Transactional
     public CitizenResponse update(String id, CitizenRequest request) {
         Citizen citizen = find(id);
+        String email = normalizeEmail(request.email());
+        String phone = normalizePhone(request.phoneNumber());
+        if (repository.existsByEmailIgnoreCaseAndIdNot(email, id)) throw new IllegalArgumentException("A citizen with this email already exists.");
+        if (repository.existsByPhoneNumberAndIdNot(phone, id)) throw new IllegalArgumentException("A citizen with this phone number already exists.");
         citizen.setFullName(request.fullName()); citizen.setDateOfBirth(request.dateOfBirth()); citizen.setGender(request.gender());
-        citizen.setPhoneNumber(request.phoneNumber()); citizen.setEmail(request.email()); citizen.setAddress(request.address());
+        citizen.setPhoneNumber(phone); citizen.setEmail(email); citizen.setAddress(request.address());
         citizen.setWardNumber(request.wardNumber());
         return CitizenResponse.from(repository.save(citizen));
     }
@@ -40,4 +48,6 @@ public class CitizenServiceManager {
         catch (DataIntegrityViolationException ex) { throw new DataIntegrityViolationException("This citizen has linked grievances or service applications and cannot be deleted.", ex); }
     }
     private Citizen find(String id) { return repository.findById(id).orElseThrow(() -> new EntityNotFoundException("Citizen not found: " + id)); }
+    private String normalizeEmail(String email) { return email == null ? "" : email.trim().toLowerCase(); }
+    private String normalizePhone(String phone) { return phone == null ? "" : phone.trim().replaceAll("[^0-9+]", ""); }
 }

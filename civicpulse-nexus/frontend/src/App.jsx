@@ -10,11 +10,14 @@ import Grievances from './pages/Grievances.jsx'
 import ComplaintTracking from './pages/ComplaintTracking.jsx'
 import Escalation from './pages/Escalation.jsx'
 import SLAMonitoring from './pages/SLAMonitoring.jsx'
+import WelfareBudget from './pages/WelfareBudget.jsx'
 import {
   CertificateManagement, PermitManagement, LicenseTracking, ApprovalWorkflow, DocumentVerification,
   demoApplications, demoCertificates, demoPermits, demoLicenses,
 } from './pages/MilestoneTwo.jsx'
 import { api, demoCitizens, demoGrievance, serviceCatalog } from './api.js'
+import { authHeaders } from './api.js'
+import { getRoles, logout } from './auth.js'
 
 const initialForm = { fullName: '', dateOfBirth: '', gender: '', phoneNumber: '', email: '', address: '', wardNumber: '' }
 const grievanceForm = { citizenId: '', citizenName: '', category: 'Water Supply', description: '', location: '', severity: 'Medium', status: 'Submitted', assignedDepartment: '', slaDeadline: '', escalationLevel: 1, resolutionDetails: '' }
@@ -31,27 +34,25 @@ export default function App() {
   const [active, setActive] = useState('Dashboard')
   const [collapsed, setCollapsed] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [citizens, setCitizens] = useState(demoCitizens)
-  const [grievances, setGrievances] = useState([demoGrievance])
+  const [citizens, setCitizens] = useState([])
+  const [grievances, setGrievances] = useState([])
   const [applications, setApplications] = useState([])
   const [services, setServices] = useState(serviceCatalog)
   const [escalations, setEscalations] = useState([])
-  const [applicationsV2, setApplicationsV2] = useState(demoApplications)
-  const [certificates, setCertificates] = useState(demoCertificates)
-  const [permits, setPermits] = useState(demoPermits)
-  const [licenses, setLicenses] = useState(demoLicenses)
-  const [documents, setDocuments] = useState([
-    { id: 1, applicationId: 'APP-2024-1247', documentType: 'Hospital Record', fileName: 'hospital-record-priya.pdf', status: 'Verified', sample: true },
-    { id: 2, applicationId: 'APP-2024-1247', documentType: 'Aadhaar Card', fileName: 'aadhaar-priya.pdf', status: 'Verified', sample: true },
-  ])
+  const [applicationsV2, setApplicationsV2] = useState([])
+  const [certificates, setCertificates] = useState([])
+  const [permits, setPermits] = useState([])
+  const [licenses, setLicenses] = useState([])
+  const [documents, setDocuments] = useState([])
   const [history, setHistory] = useState([])
-  const [selectedId, setSelectedId] = useState(demoGrievance.id)
+  const [selectedId, setSelectedId] = useState('')
   const [modal, setModal] = useState(null)
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(initialForm)
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState(null)
   const [offline, setOffline] = useState(false)
+  const [loading, setLoading] = useState(true)
 
   const notify = useCallback((message, type = 'success') => {
     setNotice({ message, type })
@@ -61,9 +62,12 @@ export default function App() {
   useEffect(() => {
     let activeEffect = true
     async function load() {
+      setLoading(true)
+      const certificateListAllowed = getRoles().some((role) => ['OFFICER', 'COMMISSIONER', 'ADMIN'].includes(role))
       const results = await Promise.allSettled([
         api('/citizens'), api('/grievances'), api('/services/applications'), api('/services'), api('/escalations'),
-        api('/applications'), api('/certificates'), api('/permits'), api('/licenses'), api('/documents?applicationId=APP-2024-1247'),
+        api('/applications'), certificateListAllowed ? api('/certificates') : Promise.resolve([]),
+        api('/permits'), api('/licenses'), api('/documents?applicationId=APP-2024-1247'),
       ])
       if (!activeEffect) return
       const failed = results.some((result) => result.status === 'rejected')
@@ -82,14 +86,25 @@ export default function App() {
         setOffline(false)
       } else {
         setOffline(true)
-        setNotice({ message: 'Backend unavailable — showing demo records. Changes are session-only until the API connects.', type: 'warning' })
+        setCitizens([])
+        setGrievances([])
+        setApplications([])
+        setApplicationsV2([])
+        setCertificates([])
+        setPermits([])
+        setLicenses([])
+        setDocuments([])
+        setServices([])
+        setEscalations([])
+        setNotice({ message: 'Backend unavailable. No demo records are being shown.', type: 'error' })
       }
+      setLoading(false)
     }
     load()
     return () => { activeEffect = false }
   }, [])
 
-  const currentGrievance = useMemo(() => grievances.find((item) => item.id === demoGrievance.id) || grievances[0] || demoGrievance, [grievances])
+  const currentGrievance = useMemo(() => grievances.find((item) => item.id === selectedId) || grievances[0] || null, [grievances, selectedId])
   const activeGrievance = grievances.find((item) => item.id === selectedId)
   useEffect(() => {
     if (!activeGrievance || !activeGrievance.id) { setHistory([]); return }
@@ -98,8 +113,7 @@ export default function App() {
 
   const request = async (path, method, body, fallbackMessage, applyLocal) => {
     if (offline) {
-      applyLocal()
-      notify(`${fallbackMessage} Demo-only change; it will not persist until the backend is connected.`, 'warning')
+      notify('This change could not be saved because the backend is unavailable.', 'error')
       return null
     }
     try {
@@ -201,7 +215,9 @@ export default function App() {
       return
     }
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8080/api'}/certificates/download/${certificate.id}`)
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8080/api'}/certificates/download/${certificate.id}`, {
+        headers: await authHeaders(),
+      })
       if (!response.ok) throw new Error('The certificate PDF could not be downloaded.')
       const blob = await response.blob()
       const url = URL.createObjectURL(blob)
@@ -225,11 +241,6 @@ export default function App() {
     setModal(null)
   }
   const approvePermit = (permit) => {
-    if (!permit.id || String(permit.id).toString().startsWith('DEMO')) {
-      setPermits((old) => old.map((item) => item === permit ? { ...item, status: 'Approved' } : item))
-      notify('Permit approved.')
-      return
-    }
     request(`/permits/${permit.id}/approve`, 'POST', {}, 'Permit approved.', (result) =>
       setPermits((old) => old.map((item) => item.id === permit.id ? { ...item, ...(result || {}) } : item)))
   }
@@ -276,15 +287,18 @@ export default function App() {
     if (file.size > 5 * 1024 * 1024) { notify('Document size must not exceed 5 MB.', 'error'); return }
     if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) { notify('Only PDF, JPEG and PNG files are allowed.', 'error'); return }
     if (offline) {
-      setDocuments((old) => [{ id: Date.now(), applicationId: form.applicationId, documentType: form.documentType, fileName: file.name, status: 'Uploaded', sample: true }, ...old])
-      notify('Document uploaded in demo mode.')
+      notify('Document upload requires an available backend connection.', 'error')
     } else {
       const body = new FormData()
       body.append('applicationId', form.applicationId)
       body.append('documentType', form.documentType)
       body.append('file', file)
       try {
-        const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8080/api'}/documents/upload`, { method: 'POST', body })
+        const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8080/api'}/documents/upload`, {
+          method: 'POST',
+          body,
+          headers: await authHeaders(),
+        })
         if (!response.ok) throw new Error(await response.text())
         const result = await response.json()
         setDocuments((old) => [result, ...old])
@@ -301,6 +315,7 @@ export default function App() {
     if (active === 'Complaint Tracking') return <ComplaintTracking grievances={grievances} onSelect={setSelectedId} selectedId={selectedId} history={history} />
     if (active === 'Escalation Workflow') return <Escalation grievances={grievances} escalations={escalations} onEscalate={escalate} />
     if (active === 'SLA Monitoring') return <SLAMonitoring grievances={grievances} />
+    if (active === 'Welfare & Budget') return <WelfareBudget />
     if (active === 'Permits') return <PermitManagement permits={permits} applications={applicationsV2} onCreate={() => openPermit()} onApprove={approvePermit} onRenew={renewPermit} onView={(item) => { setEditing(item); setModal('permit-details') }} />
     if (active === 'Certificate Management') return <CertificateManagement certificates={certificates} onView={(item) => { setEditing(item); setModal('certificate-details') }} onGenerate={generateCertificate} onDownload={downloadCertificate} />
     if (active === 'License Tracking') return <LicenseTracking licenses={licenses} onCreate={() => openLicense()} onRenew={renewLicense} onView={(item) => { setEditing(item); setModal('license-details') }} />
@@ -316,11 +331,12 @@ export default function App() {
 
   return <div className="app-shell">
     <Sidebar active={active} onNavigate={(page) => { setActive(page); setQuery('') }} collapsed={collapsed} onCollapse={() => setCollapsed((v) => !v)} open={menuOpen} onClose={() => setMenuOpen(false)} />
-    <div className={`main-shell ${collapsed ? 'main-wide' : ''}`}><Header onMenu={() => setMenuOpen(true)} onSearch={globalQuery} />
+    <div className={`main-shell ${collapsed ? 'main-wide' : ''}`}><Header onMenu={() => setMenuOpen(true)} onSearch={globalQuery} onLogout={logout} />
       <main className="main-content"><div className="page-context"><span>Operations</span><ChevronRight size={13} /><strong>{active}</strong></div>
+        {loading && <div className="offline-banner"><AlertCircle size={16} /><span><strong>Loading</strong> — connecting to the CivicPulse API.</span></div>}
         {offline && <div className="offline-banner"><AlertCircle size={16} /><span><strong>Demo mode</strong> — API is not connected. Sample and edited records are held in memory only, not saved to the database.</span><button onClick={() => window.location.reload()}>Retry connection</button></div>}
         {renderPage()}
-        <footer className="app-footer"><span>© 2026 CivicPulse Nexus</span><span>Built for better civic experiences <span className="footer-heart">♥</span></span><span>Milestones 1–2 · Citizen Services &amp; Administrative Operations</span></footer>
+        <footer className="app-footer"><span>© 2026 CivicPulse Nexus</span><span>Built for better civic experiences <span className="footer-heart">♥</span></span><span>Milestones 1–3 · Citizen Services, Welfare &amp; Budget Operations</span></footer>
       </main>
     </div>
     {modal === 'citizen' && <Modal title={editing ? 'Edit citizen' : 'Register a citizen'} subtitle={editing ? `Update resident details for ${editing.id}` : 'Create a new resident record in the municipal directory.'} onClose={() => setModal(null)} onSubmit={saveCitizen} submitLabel={editing ? 'Save changes' : 'Register citizen'}>

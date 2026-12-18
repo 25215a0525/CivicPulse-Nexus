@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 @RestController
 @RequestMapping("/api/applications")
@@ -16,7 +17,9 @@ public class ApplicationController {
     private final MunicipalApplicationService service;
     private final ApprovalRepository approvals;
     public ApplicationController(MunicipalApplicationService service, ApprovalRepository approvals) { this.service = service; this.approvals = approvals; }
-    @PostMapping public ResponseEntity<ApplicationResponse> create(@Valid @RequestBody ApplicationRequest request) {
+    @PostMapping
+    @PreAuthorize("hasAnyRole('CITIZEN','OFFICER','COMMISSIONER','ADMIN')")
+    public ResponseEntity<ApplicationResponse> create(@Valid @RequestBody ApplicationRequest request) {
         ApplicationResponse result = service.create(request);
         return ResponseEntity.created(URI.create("/api/applications/" + result.id())).body(result);
     }
