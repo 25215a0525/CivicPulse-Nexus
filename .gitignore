@@ -9,7 +9,7 @@
 .vscode/
 .idea/
 
-src/
+/src/
 target/
 
 **/*-log.txt
