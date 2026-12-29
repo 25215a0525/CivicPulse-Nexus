@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.LinkedHashMap;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,12 +25,14 @@ public class MunicipalApplicationService {
     private final ApplicationDocumentRepository documents;
     private final WorkflowHistoryRepository workflow;
     private final ApprovalRepository approvals;
+    private final DomainEventOutboxWriter domainEvents;
 
     public MunicipalApplicationService(MunicipalApplicationRepository applications, CitizenRepository citizens,
         CitizenServiceRepository services, DepartmentRepository departments, ApplicationDocumentRepository documents,
-        WorkflowHistoryRepository workflow, ApprovalRepository approvals) {
+        WorkflowHistoryRepository workflow, ApprovalRepository approvals, DomainEventOutboxWriter domainEvents) {
         this.applications = applications; this.citizens = citizens; this.services = services;
         this.departments = departments; this.documents = documents; this.workflow = workflow; this.approvals = approvals;
+        this.domainEvents = domainEvents;
     }
 
     @Transactional
@@ -50,6 +53,13 @@ public class MunicipalApplicationService {
         }
         app = applications.save(app);
         workflow.save(new WorkflowHistory(app, "Submitted", "Application submitted", "Initial application received.", actor()));
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("applicationId", app.getId());
+        event.put("serviceName", app.getService().getName());
+        event.put("department", app.getDepartment() == null ? "Unassigned" : app.getDepartment().getName());
+        event.put("submittedAt", app.getCreatedAt());
+        domainEvents.enqueueOnce("application-submitted:" + app.getId(),
+            "application-submitted", app.getId(), event);
         return ApplicationResponse.from(app);
     }
 

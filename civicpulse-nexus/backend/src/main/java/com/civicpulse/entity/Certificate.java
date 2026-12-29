@@ -1,6 +1,7 @@
 package com.civicpulse.entity;
 
 import jakarta.persistence.*;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -32,6 +33,8 @@ public class Certificate {
     private String publicKey;
     @Column(length = 100)
     private String signingKeyId;
+    @Column(name = "certificate_fee", precision = 19, scale = 2)
+    private BigDecimal fee;
 
     public Certificate() {}
     @PrePersist void prePersist() { if (createdAt == null) createdAt = LocalDateTime.now(); }
@@ -48,4 +51,5 @@ public class Certificate {
     public String getSignatureAlgorithm() { return signatureAlgorithm; } public void setSignatureAlgorithm(String signatureAlgorithm) { this.signatureAlgorithm = signatureAlgorithm; }
     public String getPublicKey() { return publicKey; } public void setPublicKey(String publicKey) { this.publicKey = publicKey; }
     public String getSigningKeyId() { return signingKeyId; } public void setSigningKeyId(String signingKeyId) { this.signingKeyId = signingKeyId; }
+    public BigDecimal getFee() { return fee; } public void setFee(BigDecimal fee) { this.fee = fee; }
 }

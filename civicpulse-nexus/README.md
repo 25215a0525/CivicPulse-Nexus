@@ -6,7 +6,7 @@ Smart Governance Platform for citizen services, grievances, welfare programs, fu
 
 - Node.js 20.19+ (or 22.12+) and npm
 - Java 25 (the version declared in `backend/pom.xml`)
-- Maven 3.9+ (there is currently no Maven Wrapper script in `backend`)
+- Maven 3.9+, or the repository-level Maven Wrapper (`..\..\mvnw.cmd` when run from `backend`)
 - PostgreSQL 14+
 - Kafka 3.x when event-driven disbursement-to-budget recording is enabled
 - A configured Keycloak realm for authenticated application use
@@ -30,7 +30,7 @@ The script adds tables/indexes only and preserves existing citizen, application,
 PowerShell:
 
 ```powershell
-$env:DB_USERNAME = "postgres"
+$env:DB_USERNAME = "civicpulse"
 $env:DB_PASSWORD = "your-local-postgres-password"
 $env:KEYCLOAK_JWK_SET_URI = "https://your-keycloak/realms/civicpulse/protocol/openid-connect/certs"
 $env:KEYCLOAK_ISSUER_URI = "https://your-keycloak/realms/civicpulse"
@@ -51,7 +51,7 @@ mvn spring-boot:run
 
 The API listens on `http://localhost:8080`. On first startup, it creates the service and department reference records plus the clearly marked Ramesh Kumar demonstration citizen and grievance. Its June 15, 2026 SLA deadline is historical; it is displayed as overdue but is **not** automatically escalated.
 
-Run the backend from `backend` with `mvn spring-boot:run` (or `mvn test`). The project currently has no `mvnw.cmd`; install/configure Maven if `mvn` is not on `PATH`.
+Run the backend from `backend` with `..\..\mvnw.cmd -f pom.xml spring-boot:run` (or replace `spring-boot:run` with `test`). The Maven Wrapper is at the repository root.
 
 ## 3. Run the React frontend
 
@@ -69,7 +69,7 @@ Welfare and budget screens use backend data only. They show explicit API errors 
 
 ## Included modules
 
-- Dashboard with the requested KPI benchmarks, activity visualization, and priority grievance
+- Dashboard with live reporting KPIs, grievance trends, department performance, feedback, and export
 - Citizen directory with registration, search, ward filtering, editing, and confirmed deletion
 - Citizen services and application tracking
 - Grievance registration, assignment, search, filters, editing, resolution, and confirmed deletion
@@ -78,6 +78,40 @@ Welfare and budget screens use backend data only. They show explicit API errors 
 - SLA monitoring computed from grievance records
 - Milestone 2 certificate, permit, license, document, and approval workflows
 - Milestone 3 scheme, eligibility, beneficiary, disbursement, budget, expense, and utilization workflows
+
+## Milestone 4 — Reporting and event integration
+
+The backend remains a Spring Boot monolith. `backend/reporting-service` is a separate Maven application, not a parent-module conversion. It uses the existing `civicpulse_db` with environment-based configuration and creates only its reporting tables using Hibernate's additive `update` mode. Set `DB_PASSWORD` in the process environment and explicitly set `DB_USERNAME=civicpulse` for both applications. The existing monolith otherwise defaults to `postgres` when `DB_USERNAME` is unset.
+
+Apply the additive event/certificate/reporting migration if managing schema through SQL:
+
+```powershell
+psql -v ON_ERROR_STOP=1 -d civicpulse_db -f database/milestone4-events.sql
+psql -v ON_ERROR_STOP=1 -d civicpulse_db -f database/milestone4-reporting.sql
+```
+
+Run the reporting-service tests or start it from its directory with the repository wrapper:
+
+```powershell
+cd backend\reporting-service
+..\..\..\mvnw.cmd -f pom.xml test
+..\..\..\mvnw.cmd -f pom.xml spring-boot:run
+```
+
+It listens on port `8087`. The service requires `KEYCLOAK_JWK_SET_URI` and validates JWTs using the same issuer/audience environment settings as the backend. Set `REPORTING_KAFKA_TOPICS_ENABLED=true` when the existing Kafka broker is running to create the six reporting topics: `grievance-filed`, `grievance-escalated`, `grievance-resolved`, `certificate-issued`, `application-submitted`, and `welfare-disbursed`.
+
+The backend stores grievance filing, escalation, resolution, application submission, certificate issuance and paid welfare disbursement events in the additive `domain_event_outbox` table in the same transaction as the business change. Welfare also retains its existing `welfare.disbursement.paid` topic for budget expense processing; reporting consumes the `welfare-disbursed` event published alongside it. The reporting consumer persists unique topic/message-key pairs so Kafka redelivery cannot double-count metrics.
+
+Reporting calculations use the persisted events and citizen feedback records. The API exposes:
+
+- `GET /api/reports/summary` — all six KPIs: citizen satisfaction, service SLA, certificate revenue, welfare disbursements, grievance resolution rate, and MTTR.
+- `GET /api/reports/departments` — filed/resolved and SLA/MTTR figures by department.
+- `GET /api/reports/trend?days=7` — daily grievance counts.
+- `GET /api/reports/today` — today's KPI values.
+- `POST /api/reports/feedback` — validated 1–5 star citizen feedback.
+- `GET /api/reports/export` — department CSV download.
+
+All reporting endpoints require a valid Keycloak JWT. The existing frontend dashboard uses `VITE_REPORTING_API_URL` (default `http://localhost:8087/api`), displays live API values without sample substitutions, and refreshes the report data every 10 seconds.
 
 ## REST endpoints
 
@@ -203,7 +237,7 @@ cd frontend
 npm run build
 
 cd ..\backend
-mvn test
+..\..\mvnw.cmd -f pom.xml test
 ```
 
 Backend tests use an isolated H2 database and test security users; they do not prove connectivity to a live PostgreSQL, Keycloak, or Kafka instance. The production database is never reset by the test command.

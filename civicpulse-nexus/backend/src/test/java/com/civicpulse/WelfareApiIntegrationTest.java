@@ -37,6 +37,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -50,6 +51,7 @@ class WelfareApiIntegrationTest {
     @Autowired private DisbursementOutboxRepository outbox;
     @Autowired private WelfareSchemeRepository schemes;
     @Autowired private BudgetService budgetService;
+    @Autowired private JdbcTemplate jdbc;
 
     @Test
     void rejectsRequestsWithoutAuthentication() throws Exception {
@@ -243,6 +245,12 @@ class WelfareApiIntegrationTest {
         var savedEvent = outbox.findByDisbursementId(paymentId).orElseThrow();
         assertTrue(savedEvent.getPublishedAt() == null);
         assertTrue(savedEvent.getPayload().contains("PAY-"));
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from domain_event_outbox where event_key = ?",
+            Integer.class, "welfare-disbursed:" + paymentId));
+        assertEquals("welfare-disbursed", jdbc.queryForObject(
+            "select topic from domain_event_outbox where event_key = ?",
+            String.class, "welfare-disbursed:" + paymentId));
         assertTrue(beneficiaries.findById(beneficiaryId).orElseThrow().getStatus() == BeneficiaryStatus.ACTIVE);
 
         mvc.perform(post("/api/welfare/disbursements")

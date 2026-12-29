@@ -37,8 +37,8 @@ public class SecurityConfig {
 
     @Bean
     JwtDecoder jwtDecoder(
-            @Value("${KEYCLOAK_JWK_SET_URI}") String jwkSetUri,
-            @Value("${KEYCLOAK_ISSUER_URI:}") String issuerUri,
+            @Value("${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/civicpulse/protocol/openid-connect/certs}") String jwkSetUri,
+            @Value("${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/civicpulse}") String issuerUri,
             @Value("${KEYCLOAK_AUDIENCE:}") String audience) {
 
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();

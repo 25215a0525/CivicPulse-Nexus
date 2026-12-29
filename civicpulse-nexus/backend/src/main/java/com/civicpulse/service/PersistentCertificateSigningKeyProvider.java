@@ -44,9 +44,10 @@ public class PersistentCertificateSigningKeyProvider implements CertificateSigni
             Path path = Path.of(keystorePath).toAbsolutePath();
             Files.createDirectories(path.getParent());
             KeyStore keyStore = KeyStore.getInstance("PKCS12");
+            boolean keystoreAlreadyExists = Files.exists(path);
 
             char[] password = keystorePassword.toCharArray();
-            if (Files.exists(path)) {
+            if (keystoreAlreadyExists) {
                 try (FileInputStream input = new FileInputStream(path.toFile())) {
                     keyStore.load(input, password);
                 }
@@ -62,6 +63,11 @@ public class PersistentCertificateSigningKeyProvider implements CertificateSigni
                 this.keyPair = new KeyPair(x509.getPublicKey(), privateKey);
                 this.keyId = Integer.toHexString(x509.getPublicKey().hashCode());
                 return;
+            }
+            if (keystoreAlreadyExists) {
+                throw new IllegalStateException(
+                    "Configured certificate signing alias '" + alias
+                        + "' was not found in the existing PKCS12 keystore; refusing to create a replacement key.");
             }
 
             KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");

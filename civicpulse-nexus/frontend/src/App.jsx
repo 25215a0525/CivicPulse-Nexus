@@ -336,7 +336,7 @@ export default function App() {
         {loading && <div className="offline-banner"><AlertCircle size={16} /><span><strong>Loading</strong> — connecting to the CivicPulse API.</span></div>}
         {offline && <div className="offline-banner"><AlertCircle size={16} /><span><strong>Demo mode</strong> — API is not connected. Sample and edited records are held in memory only, not saved to the database.</span><button onClick={() => window.location.reload()}>Retry connection</button></div>}
         {renderPage()}
-        <footer className="app-footer"><span>© 2026 CivicPulse Nexus</span><span>Built for better civic experiences <span className="footer-heart">♥</span></span><span>Milestones 1–3 · Citizen Services, Welfare &amp; Budget Operations</span></footer>
+        <footer className="app-footer"><span>© 2026 CivicPulse Nexus</span><span>Built for better civic experiences <span className="footer-heart">♥</span></span><span>Milestones 1–4 · Citizen Services, Welfare &amp; Reporting</span></footer>
       </main>
     </div>
     {modal === 'citizen' && <Modal title={editing ? 'Edit citizen' : 'Register a citizen'} subtitle={editing ? `Update resident details for ${editing.id}` : 'Create a new resident record in the municipal directory.'} onClose={() => setModal(null)} onSubmit={saveCitizen} submitLabel={editing ? 'Save changes' : 'Register citizen'}>

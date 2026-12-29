@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS certificates (
     application_id VARCHAR(32) NOT NULL UNIQUE REFERENCES municipal_applications(id),
     certificate_number VARCHAR(32) NOT NULL UNIQUE,
     certificate_type VARCHAR(30) NOT NULL,
+    certificate_fee NUMERIC(19,2),
     issue_date DATE,
     issuing_authority VARCHAR(100),
     digital_signature VARCHAR(500),

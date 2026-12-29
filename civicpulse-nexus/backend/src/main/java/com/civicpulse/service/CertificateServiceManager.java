@@ -7,6 +7,7 @@ import com.lowagie.text.*;
 import com.lowagie.text.pdf.PdfWriter;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -27,13 +28,14 @@ public class CertificateServiceManager {
     private final ApplicationDocumentRepository documents;
     private final CertificateSigningKeyProvider signingKeys;
     private final CertificateDownloadAuditRepository downloadAudit;
+    private final DomainEventOutboxWriter domainEvents;
 
     public CertificateServiceManager(CertificateRepository certificates, MunicipalApplicationRepository applications,
                                      ApplicationDocumentRepository documents, CertificateDownloadAuditRepository downloadAudit,
-                                     CertificateSigningKeyProvider signingKeys) {
+                                     CertificateSigningKeyProvider signingKeys, DomainEventOutboxWriter domainEvents) {
         this.certificates = certificates; this.applications = applications; this.documents = documents;
         this.downloadAudit = downloadAudit;
-        this.signingKeys = signingKeys;
+        this.signingKeys = signingKeys; this.domainEvents = domainEvents;
     }
     @Transactional(readOnly = true)
     public List<CertificateResponse> list() { return certificates.findAll().stream().map(CertificateResponse::from).toList(); }
@@ -76,6 +78,7 @@ public class CertificateServiceManager {
         var required = documents.findByApplicationIdOrderByIdAsc(applicationId);
         boolean valid = !required.isEmpty() && required.stream().allMatch(d -> "Verified".equals(d.getStatus()));
         if (!valid) throw new IllegalStateException("All mandatory documents must be verified before certificate generation.");
+        BigDecimal fee = feeFor(app.getService().getName());
 
         String prefix = switch (app.getService().getName()) {
             case "Birth Certificate" -> "BC";
@@ -94,12 +97,26 @@ public class CertificateServiceManager {
         certificate.setPublicKey(Base64.getEncoder().encodeToString(signingKeys.currentKeyPair().getPublic().getEncoded()));
         certificate.setSigningKeyId(signingKeys.keyId());
         certificate.setSignatureAlgorithm("SHA256withRSA");
+        certificate.setFee(fee);
         certificate.setVerificationCode("CPN-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
         certificate.setDigitalSignature(signPayload(certificate));
         app.setStatus("Completed"); app.setWorkflowStage("Certificate/Permit Generation");
-        certificates.save(certificate);
+        Certificate saved = certificates.save(certificate);
         applications.save(app);
-        return CertificateResponse.from(certificate);
+        domainEvents.enqueueOnce("certificate-issued:" + saved.getCertificateNumber(),
+            "certificate-issued", saved.getCertificateNumber(),
+            saved.getCertificateNumber() + ":" + saved.getFee().setScale(2).toPlainString());
+        return CertificateResponse.from(saved);
+    }
+
+    private BigDecimal feeFor(String serviceName) {
+        return switch (serviceName) {
+            case "Birth Certificate", "Death Certificate" -> new BigDecimal("50.00");
+            case "Income Certificate", "Residence Certificate" -> new BigDecimal("100.00");
+            case "Trade License", "Trade Licence" -> new BigDecimal("1000.00");
+            default -> throw new IllegalStateException(
+                "No certificate fee schedule is configured for service: " + serviceName);
+        };
     }
     @Transactional(readOnly = true)
     public byte[] download(Long id) {

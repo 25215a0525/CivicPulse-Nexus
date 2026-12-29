@@ -3,12 +3,14 @@ package com.civicpulse.service;
 import com.civicpulse.dto.*;
 import com.civicpulse.entity.*;
 import com.civicpulse.repository.*;
+import java.time.Duration;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.LinkedHashMap;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,11 +24,13 @@ public class GrievanceServiceManager {
     private final DepartmentRepository departments;
     private final GrievanceHistoryRepository history;
     private final EscalationRepository escalations;
+    private final DomainEventOutboxWriter domainEvents;
 
     public GrievanceServiceManager(GrievanceRepository grievances, CitizenRepository citizens, DepartmentRepository departments,
-                                   GrievanceHistoryRepository history, EscalationRepository escalations) {
+                                   GrievanceHistoryRepository history, EscalationRepository escalations,
+                                   DomainEventOutboxWriter domainEvents) {
         this.grievances = grievances; this.citizens = citizens; this.departments = departments;
-        this.history = history; this.escalations = escalations;
+        this.history = history; this.escalations = escalations; this.domainEvents = domainEvents;
     }
     @Transactional
     public GrievanceResponse create(GrievanceRequest request) {
@@ -44,6 +48,7 @@ public class GrievanceServiceManager {
         grievance = grievances.save(grievance);
         addHistory(grievance, "Grievance submitted", "Citizen grievance registered.",
             grievance.getStatus(), null, grievance.getStatus(), "CITIZEN_PORTAL", now);
+        enqueueFiledEvent(grievance, now);
         return GrievanceResponse.from(grievance);
     }
     @Transactional(readOnly = true)
@@ -58,7 +63,8 @@ public class GrievanceServiceManager {
     public GrievanceResponse get(String id) { return GrievanceResponse.from(find(id)); }
     @Transactional
     public GrievanceResponse update(String id, GrievanceRequest request) {
-        Grievance grievance = find(id);
+        Grievance grievance = grievances.findByIdForUpdate(id)
+            .orElseThrow(() -> new EntityNotFoundException("Grievance not found: " + id));
         String oldStatus = grievance.getStatus();
         String oldDepartment = grievance.getDepartment() == null ? "" : grievance.getDepartment().getName();
         validateTransition(oldStatus, request.status());
@@ -78,7 +84,11 @@ public class GrievanceServiceManager {
             addHistory(grievance, "Status updated", "Status changed from " + oldStatus + " to " + grievance.getStatus() + ".",
                 grievance.getStatus(), oldStatus, grievance.getStatus(), "OFFICER", now);
         }
-        return GrievanceResponse.from(grievances.save(grievance));
+        Grievance saved = grievances.save(grievance);
+        if (!"Resolved".equals(oldStatus) && "Resolved".equals(saved.getStatus())) {
+            enqueueResolvedEvent(saved);
+        }
+        return GrievanceResponse.from(saved);
     }
     @Transactional
     public void delete(String id) {
@@ -110,6 +120,7 @@ public class GrievanceServiceManager {
         escalations.save(new Escalation(grievance, nextLevel, request.reason(), officer, now));
         addHistory(grievance, "Escalated to Level " + nextLevel, request.reason(), "Escalated",
             previousStatus, "Escalated", "OFFICER", now);
+        enqueueEscalatedEvent(grievance, now);
         return GrievanceResponse.from(grievance);
     }
     @Transactional(readOnly = true)
@@ -212,6 +223,43 @@ public class GrievanceServiceManager {
             throw new IllegalArgumentException("Resolution details are required when resolving or closing a grievance.");
     }
 
+    private void enqueueResolvedEvent(Grievance grievance) {
+        if (grievance.getCreatedAt() == null || grievance.getResolvedAt() == null
+            || grievance.getSlaDeadline() == null) {
+            throw new IllegalStateException("A resolved grievance must have creation, resolution, and SLA timestamps.");
+        }
+        boolean withinSla = !grievance.getResolvedAt().toLocalDate().isAfter(grievance.getSlaDeadline());
+        String department = grievance.getDepartment() == null
+            ? grievance.getCategory() : grievance.getDepartment().getName();
+        long hours = Duration.between(grievance.getCreatedAt(), grievance.getResolvedAt()).toHours();
+        String payload = grievance.getId() + ":" + department + ":" + withinSla + ":" + hours;
+        domainEvents.enqueueOnce("grievance-resolved:" + grievance.getId(),
+            "grievance-resolved", grievance.getId(), payload);
+    }
+
+    private void enqueueFiledEvent(Grievance grievance, LocalDateTime createdAt) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("grievanceId", grievance.getId());
+        payload.put("department", grievance.getDepartment() == null
+            ? "Unassigned" : grievance.getDepartment().getName());
+        payload.put("category", grievance.getCategory());
+        payload.put("severity", grievance.getSeverity());
+        payload.put("createdAt", createdAt);
+        domainEvents.enqueueOnce("grievance-filed:" + grievance.getId(),
+            "grievance-filed", grievance.getId(), payload);
+    }
+
+    private void enqueueEscalatedEvent(Grievance grievance, LocalDateTime escalatedAt) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("grievanceId", grievance.getId());
+        payload.put("department", grievance.getDepartment() == null
+            ? "Unassigned" : grievance.getDepartment().getName());
+        payload.put("escalationLevel", grievance.getEscalationLevel());
+        payload.put("escalatedAt", escalatedAt);
+        domainEvents.enqueueOnce("grievance-escalated:" + grievance.getId() + ":" + grievance.getEscalationLevel(),
+            "grievance-escalated", grievance.getId() + ":" + grievance.getEscalationLevel(), payload);
+    }
+
     @Scheduled(cron = "0 0 * * * *")
     @Transactional
     public void escalateOverdueGrievances() {
@@ -231,6 +279,7 @@ public class GrievanceServiceManager {
                 addHistory(grievance, "Automatically escalated to Level " + nextLevel,
                     "Escalated because the SLA deadline passed.", "Escalated",
                     previousStatus, "Escalated", "SYSTEM_SCHEDULER", now);
+                enqueueEscalatedEvent(grievance, now);
             }
         }
     }

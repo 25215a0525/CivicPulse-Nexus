@@ -10,6 +10,7 @@ import com.civicpulse.welfare.entity.Disbursement;
 import com.civicpulse.welfare.entity.DisbursementOutbox;
 import com.civicpulse.welfare.entity.WelfareScheme;
 import com.civicpulse.welfare.events.DisbursementPaidEvent;
+import com.civicpulse.service.DomainEventOutboxWriter;
 import com.civicpulse.welfare.repository.BeneficiaryRepository;
 import com.civicpulse.welfare.repository.DisbursementRepository;
 import com.civicpulse.welfare.repository.DisbursementOutboxRepository;
@@ -35,16 +36,18 @@ public class DisbursementService {
     private final DisbursementOutboxRepository outbox;
     private final WelfareAuditService audit;
     private final ObjectMapper objectMapper;
+    private final DomainEventOutboxWriter domainEvents;
 
     public DisbursementService(BeneficiaryRepository beneficiaries, WelfareSchemeRepository schemes,
                                DisbursementRepository disbursements, DisbursementOutboxRepository outbox,
-                               WelfareAuditService audit, ObjectMapper objectMapper) {
+                               WelfareAuditService audit, ObjectMapper objectMapper, DomainEventOutboxWriter domainEvents) {
         this.beneficiaries = beneficiaries;
         this.schemes = schemes;
         this.disbursements = disbursements;
         this.outbox = outbox;
         this.audit = audit;
         this.objectMapper = objectMapper;
+        this.domainEvents = domainEvents;
     }
 
     @Transactional(readOnly = true)
@@ -103,6 +106,8 @@ public class DisbursementService {
         try {
             outbox.save(new DisbursementOutbox(payment.getId(), scheme.getDepartment(),
                 objectMapper.writeValueAsString(event)));
+            domainEvents.enqueueOnce("welfare-disbursed:" + payment.getId(),
+                "welfare-disbursed", String.valueOf(payment.getId()), event);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Could not serialize the paid disbursement event.", exception);
         }
